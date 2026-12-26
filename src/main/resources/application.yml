@@ -59,7 +59,7 @@ spring:
 
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: jdbc:mysql://192.168.100.132:3306/blog?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    url: jdbc:mysql://127.0.0.1:3306/blog?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
 
@@ -71,10 +71,10 @@ spring:
       database: 3
       lettuce:
         pool:
-          max-active: 8
-          max-idle: 8
-          min-idle: 0
-          max-wait: -1ms
+          max-active: 50
+          max-idle: 20
+          min-idle: 5
+          max-wait: 3000ms
       password: ${REDIS_PASSWORD}
 
   jackson:
@@ -88,6 +88,7 @@ spring:
     password: ${RABBITMQ_PASSWORD}
     listener:
       simple:
+        auto-startup: false
         retry:
           enabled: true
           max-attempts: 3
@@ -128,7 +129,7 @@ spring:
           dataSource:
             quartz_jobs:
               driver: com.mysql.cj.jdbc.Driver
-              URL: jdbc:mysql://192.168.100.132:3306/blog?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+              URL: jdbc:mysql://127.0.0.1:3306/blog?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
               user: ${DB_USERNAME}
               password: ${DB_PASSWORD}
               maxConnections: 10
@@ -149,13 +150,9 @@ mail:
 
 mybatis:
   mapper-locations: classpath:mapper/*.xml
-  configuration:
-    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
 
 mybatis-plus:
   mapper-locations: classpath:mapper/*.xml
-  configuration:
-    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
   global-config:
     db-config:
       logic-delete-field: isDeleted
@@ -169,10 +166,10 @@ web:
 
 # CORS 白名单，仅允许这些 Origin 跨域访问（逗号分隔）
 cors:
-  allowed-origins: https://frp-off.com:55684,http://192.168.100.132,http://192.168.100.132/admin,http://192.168.100.132:99,http://192.168.100.132:6678
+  allowed-origins: https://frp-off.com:55684,http://192.168.100.132,http://192.168.100.132/admin,http://192.168.100.132:99,http://192.168.100.132:6678,http://127.0.0.1,http://127.0.0.1:99,http://127.0.0.1:6678,http://localhost:99,http://localhost:6678
 
 minio:
-  endpoint: http://192.168.100.132:9000
+  endpoint: http://127.0.0.1:9000
   accessKey: ${MINIO_USERNAME}
   secretKey: ${MINIO_PASSWORD}
   bucketName: blog
