@@ -139,7 +139,7 @@ mail:
   from: 2950355750@qq.com
   link:
     apply:
-      redirect-uri: https://frp-off.com:55684/link/email/apply
+      redirect-uri: http://frp-cup.com:12088/link/email/apply
   article-email-notice: true
   article-reply-notice: false
   message-email-notice: false
@@ -162,11 +162,11 @@ mybatis-plus:
 
 web:
   index:
-    path: https://frp-off.com:55684/
+    path: http://frp-cup.com:12088/
 
 # CORS 白名单，仅允许这些 Origin 跨域访问（逗号分隔）
 cors:
-  allowed-origins: https://frp-off.com:55684,http://192.168.100.132,http://192.168.100.132/admin,http://192.168.100.132:99,http://192.168.100.132:6678,http://127.0.0.1,http://127.0.0.1:99,http://127.0.0.1:6678,http://localhost:99,http://localhost:6678
+  allowed-origins: http://frp-cup.com:12088,http://192.168.100.132,http://192.168.100.132/admin,http://192.168.100.132:99,http://192.168.100.132:6678,http://127.0.0.1,http://127.0.0.1:99,http://127.0.0.1:6678,http://localhost:99,http://localhost:6678
 
 minio:
   endpoint: http://127.0.0.1:9000
@@ -178,8 +178,8 @@ oauth:
   gitee:
     clientId: ${GITEE_CLIENT_ID}
     clientSecret: ${GITEE_CLIENT_SECRET}
-    redirectUri: https://frp-off.com:55684/oauth/gitee/callback
+    redirectUri: http://frp-cup.com:12088/api/oauth/gitee/callback
   github:
     clientId: ${GITHUB_CLIENT_ID}
     clientSecret: ${GITHUB_CLIENT_SECRET}
-    redirectUri: https://frp-off.com:55684/oauth/github/callback
+    redirectUri: http://frp-cup.com:12088/api/oauth/github/callback

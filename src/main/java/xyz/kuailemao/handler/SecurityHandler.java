@@ -24,6 +24,7 @@ import xyz.kuailemao.utils.WebUtil;
 import java.io.IOException;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 /**
  * @author TheEternal
@@ -45,6 +46,9 @@ public class SecurityHandler {
     private UserService userService;
 
     public static final String USER_NAME = "username";
+
+    private static final String LOGIN_FAIL_PREFIX = "login:fail:";
+    private static final int LOGIN_FAIL_LOCK_SECONDS = 15 * 60;
 
 
     /**
@@ -84,7 +88,11 @@ public class SecurityHandler {
             v.setExpire(jwtUtils.expireTime());
         });
         userService.userLoginStatus(user.getUser().getId(), user.getUser().getRegisterType());
-        loginLogService.loginLog(request, request.getParameter(USER_NAME), 0, RespConst.SUCCESS_LOGIN_MSG);
+        String loginName = request.getParameter(USER_NAME);
+        if (loginName != null && !loginName.isBlank()) {
+            redisCache.deleteObject(LOGIN_FAIL_PREFIX + loginName);
+        }
+        loginLogService.loginLog(request, loginName, 0, RespConst.SUCCESS_LOGIN_MSG);
         WebUtil.renderString(response, ResponseResult.success(authorizeVO, RespConst.SUCCESS_LOGIN_MSG).asJsonString());
     }
 
@@ -97,7 +105,16 @@ public class SecurityHandler {
             HttpServletResponse response,
             AuthenticationException exception
     ) throws IOException {
-        loginLogService.loginLog(request, request.getParameter(USER_NAME), 1, exception.getMessage());
+        String loginName = request.getParameter(USER_NAME);
+        // 第三方登录失败不计入普通密码登录失败次数
+        if (loginName != null && !loginName.isBlank() && request.getHeader(Const.FRONTEND_LOGIN_TYPE) == null) {
+            String failKey = LOGIN_FAIL_PREFIX + loginName;
+            Long count = redisCache.increment(failKey, 1L);
+            if (count != null && count == 1L) {
+                redisCache.expire(failKey, LOGIN_FAIL_LOCK_SECONDS, TimeUnit.SECONDS);
+            }
+        }
+        loginLogService.loginLog(request, loginName, 1, exception.getMessage());
         WebUtil.renderString(response, ResponseResult.failure(RespEnum.USERNAME_OR_PASSWORD_ERROR.getCode(), exception.getMessage()).asJsonString());
     }
 

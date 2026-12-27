@@ -36,6 +36,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 /**
@@ -47,6 +48,10 @@ import java.util.stream.Collectors;
 @Slf4j
 @Service("userService")
 public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements UserService {
+
+    private static final String LOGIN_FAIL_PREFIX = "login:fail:";
+    private static final int LOGIN_FAIL_MAX = 5;
+    private static final int CODE_MAX_ATTEMPTS = 5;
 
     @Resource
     private UserMapper userMapper;
@@ -110,6 +115,13 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
             equipmentHeader = request.getHeader(Const.TYPE_HEADER);
             typeHeader = request.getHeader(Const.FRONTEND_LOGIN_TYPE);
             accessToken = request.getHeader(Const.FRONTEND_THIRD_LOGIN_TOKEN);
+        }
+        // 普通账号密码登录检查失败锁定，第三方登录不参与计数
+        if (typeHeader == null && username != null) {
+            Object failValue = redisCache.redisTemplate.opsForValue().get(LOGIN_FAIL_PREFIX + username);
+            if (failValue != null && Long.parseLong(String.valueOf(failValue)) >= LOGIN_FAIL_MAX) {
+                throw new BadCredentialsException("登录失败次数过多，请15分钟后再试");
+            }
         }
         User user = null;
         // 判断是否第三方登录
@@ -456,11 +468,25 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
      * 判断验证码是否正确
      */
     private ResponseResult<Void> verifyCode(String email, String code, String type) {
-        String redisCode = redisCache.getCacheObject(RedisConst.VERIFY_CODE + type + RedisConst.SEPARATOR + email);
+        String codeKey = RedisConst.VERIFY_CODE + type + RedisConst.SEPARATOR + email;
+        String redisCode = redisCache.getCacheObject(codeKey);
         if (redisCode == null)
             return ResponseResult.failure(RespEnum.VERIFY_CODE_ERROR.getCode(), RespConst.VERIFY_CODE_NULL_MSG);
-        if (!redisCode.equals(code))
+        String failKey = codeKey + ":fail";
+        if (!redisCode.equals(code)) {
+            Long attempts = redisCache.increment(failKey, 1L);
+            if (attempts != null && attempts == 1L) {
+                redisCache.expire(failKey, RedisConst.VERIFY_CODE_EXPIRATION, TimeUnit.MINUTES);
+            }
+            if (attempts != null && attempts >= CODE_MAX_ATTEMPTS) {
+                // 错误次数过多后使验证码失效，防止暴力猜解
+                redisCache.deleteObject(codeKey);
+                redisCache.deleteObject(failKey);
+                return ResponseResult.failure(RespEnum.VERIFY_CODE_ERROR.getCode(), "验证码错误次数过多，请重新获取");
+            }
             return ResponseResult.failure(RespEnum.VERIFY_CODE_ERROR.getCode(), RespEnum.VERIFY_CODE_ERROR.getMsg());
+        }
+        redisCache.deleteObject(failKey);
         return null;
     }
 }

@@ -15,6 +15,7 @@ import xyz.kuailemao.domain.response.ResponseResult;
 import xyz.kuailemao.domain.vo.PageVO;
 import xyz.kuailemao.domain.vo.PhotoAndAlbumListVO;
 import xyz.kuailemao.enums.AlbumOrPhotoEnum;
+import xyz.kuailemao.enums.RespEnum;
 import xyz.kuailemao.enums.UploadEnum;
 import xyz.kuailemao.exceptions.FileUploadException;
 import xyz.kuailemao.mapper.PhotoMapper;
@@ -149,12 +150,15 @@ public class PhotoServiceImpl extends ServiceImpl<PhotoMapper, Photo> implements
     @Transactional
     @Override
     public ResponseResult<Void> uploadPhoto(MultipartFile file, String name, Long parentId) {
+        Long currentUserId = SecurityUtils.getUserId();
+        // 服务层二次校验登录状态，避免仅依赖 Controller 权限注解
+        if (!SecurityUtils.isLogin() || currentUserId == null || currentUserId == 0L) {
+            return ResponseResult.failure(RespEnum.NOT_LOGIN.getCode(), RespEnum.NOT_LOGIN.getMsg());
+        }
         try {
             if (file.isEmpty()) {
                 return ResponseResult.failure("上传文件不能为空");
             }
-
-            Long currentUserId = SecurityUtils.getUserId();
 
             // ====================== 修复重名：按当前用户作用域校验 ======================
             LambdaQueryWrapper<Photo> queryWrapper = new LambdaQueryWrapper<>();
@@ -169,6 +173,8 @@ public class PhotoServiceImpl extends ServiceImpl<PhotoMapper, Photo> implements
                 return ResponseResult.failure("该名称已存在，请修改名称");
             }
 
+            // 存储文件名使用随机 UUID，避免用户自定义名称覆盖其他用户的同名图片或污染对象路径
+            String storageName = UUID.randomUUID().toString();
             String bannerUrl;
             if (StringUtils.isNotNull(parentId)) {
                 // 校验父相册属于当前用户
@@ -178,10 +184,10 @@ public class PhotoServiceImpl extends ServiceImpl<PhotoMapper, Photo> implements
                 if (parentAlbum == null) {
                     return ResponseResult.failure("父相册不存在或无权限");
                 }
-                bannerUrl = parentAlbum.getUrl().replaceFirst("^/", "");
-                bannerUrl = fileUploadUtils.upload(UploadEnum.PHOTO_ALBUM, file, name, bannerUrl);
+                String parentDir = parentAlbum.getUrl().replaceFirst("^/", "");
+                bannerUrl = fileUploadUtils.upload(UploadEnum.PHOTO_ALBUM, file, storageName, parentDir);
             } else {
-                bannerUrl = fileUploadUtils.upload(UploadEnum.PHOTO_ALBUM, file, name);
+                bannerUrl = fileUploadUtils.upload(UploadEnum.PHOTO_ALBUM, file, storageName);
             }
 
             photoMapper.insert(Photo.builder()

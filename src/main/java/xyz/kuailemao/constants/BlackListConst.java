@@ -21,9 +21,4 @@ public class BlackListConst {
      * 限流白名单用户ID（不受限流和封号限制）
      */
     public static final Long RATE_LIMIT_WHITELIST_UID = 88065989L;
-
-    /**
-     * 限流白名单IP（不受限流和封号限制）
-     */
-    public static final String RATE_LIMIT_WHITELIST_IP = "127.0.0.1";
 }

@@ -70,18 +70,16 @@ public class AccessLimitInterceptor implements HandlerInterceptor {
                 return true;
             }
 
-            // 白名单IP跳过限流和封号检查
             String ip = IpUtils.getIpAddr(request);
-            if (BlackListConst.RATE_LIMIT_WHITELIST_IP.equals(ip)) {
-                return true;
-            }
 
             // 如果方法上有限流注解
             int seconds = accessLimit.seconds();
             int maxCount = accessLimit.maxCount();
             String method = request.getMethod();
             String uri = request.getRequestURI();
-            String key = "limit:" + method + ":" + uri + ":" + ip;
+            // 已登录用户按用户 ID 限流，未登录用户按真实连接 IP 限流
+            String subject = (currentUserId != null && currentUserId != 0L) ? "uid:" + currentUserId : "ip:" + ip;
+            String key = "limit:" + method + ":" + uri + ":" + subject;
 
             try {
                 // 固定过期时间
@@ -97,11 +95,12 @@ public class AccessLimitInterceptor implements HandlerInterceptor {
                     // 第一次访问，设置过期时间
                     redisCache.expire(key, seconds, TimeUnit.SECONDS);
                     expireTime = System.currentTimeMillis();
-                    redisCache.setCacheObject(expireTimeKey, expireTime);
+                    redisCache.setCacheObject(expireTimeKey, expireTime, seconds, TimeUnit.SECONDS);
                 }
 
-                // 封禁判断方法
-                if (isBlocked(response, ip, uri, count, expireTime)) {
+                // 共享代理 IP（如 127.0.0.1）不能做 IP 黑名单，否则会误伤所有访问者
+                boolean canBlacklist = !IpUtils.internalIp(ip) || (currentUserId != null && currentUserId != 0L);
+                if (canBlacklist && isBlocked(response, ip, uri, count, expireTime)) {
                     return false;
                 }
 

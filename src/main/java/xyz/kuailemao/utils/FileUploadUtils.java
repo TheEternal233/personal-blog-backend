@@ -11,6 +11,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
 import xyz.kuailemao.constants.Const;
+import xyz.kuailemao.constants.ImageConst;
 import xyz.kuailemao.domain.response.ResponseResult;
 import xyz.kuailemao.enums.UploadEnum;
 import xyz.kuailemao.exceptions.FileUploadException;
@@ -41,6 +42,17 @@ public class FileUploadUtils {
     private String endpoint;
 
     /**
+     * 扩展名与 Content-Type 映射，上传时由服务端决定 Content-Type，不信任客户端传入值
+     */
+    private static final Map<String, String> CONTENT_TYPE_MAP = Map.of(
+            ImageConst.JPG, "image/jpeg",
+            ImageConst.JPEG, "image/jpeg",
+            ImageConst.PNG, "image/png",
+            ImageConst.GIF, "image/gif",
+            ImageConst.WEBP, "image/webp"
+    );
+
+    /**
      * 上传文件
      *
      * @param uploadEnum 文件枚举
@@ -49,21 +61,19 @@ public class FileUploadUtils {
      * @throws Exception 异常
      */
     public String upload(UploadEnum uploadEnum, MultipartFile file) throws Exception {
-        isCheck(uploadEnum, file);
-        if (isFormatFile(file.getOriginalFilename(), uploadEnum.getFormat())) {
-            InputStream stream = file.getInputStream();
-            String name = UUID.randomUUID().toString();
+        String contentType = validateFile(uploadEnum, file);
+        String extension = getFileExtension(file.getOriginalFilename()).toLowerCase(Locale.ROOT);
+        String name = UUID.randomUUID().toString();
+        try (InputStream stream = file.getInputStream()) {
             PutObjectArgs args = PutObjectArgs.builder()
                     .bucket(bucketName)
-                    .headers(Map.of(Const.CONTENT_TYPE, Objects.requireNonNull(file.getContentType())))
-                    .object(uploadEnum.getDir() + name + "." + getFileExtension(file.getOriginalFilename()))
+                    .headers(Map.of(Const.CONTENT_TYPE, contentType))
+                    .object(uploadEnum.getDir() + name + "." + extension)
                     .stream(stream, file.getSize(), -1)
                     .build();
             client.putObject(args);
-            return "/" + bucketName + "/" + uploadEnum.getDir() + name + "." + getFileExtension(file.getOriginalFilename());
         }
-        log.error("--------------------上传文件格式不正确--------------------");
-        throw new FileUploadException("上传文件类型错误");
+        return "/" + bucketName + "/" + uploadEnum.getDir() + name + "." + extension;
     }
 
     /**
@@ -75,20 +85,18 @@ public class FileUploadUtils {
      * @return 上传后的文件地址
      */
     public String upload(UploadEnum uploadEnum, MultipartFile file, String fileName) throws FileUploadException, ServerException, InsufficientDataException, ErrorResponseException, IOException, NoSuchAlgorithmException, InvalidKeyException, InvalidResponseException, XmlParserException, InternalException {
-        isCheck(uploadEnum, file);
-        if (isFormatFile(file.getOriginalFilename(), uploadEnum.getFormat())) {
-            InputStream stream = file.getInputStream();
+        String contentType = validateFile(uploadEnum, file);
+        String extension = getFileExtension(file.getOriginalFilename()).toLowerCase(Locale.ROOT);
+        try (InputStream stream = file.getInputStream()) {
             PutObjectArgs args = PutObjectArgs.builder()
                     .bucket(bucketName)
-                    .headers(Map.of(Const.CONTENT_TYPE, Objects.requireNonNull(file.getContentType())))
-                    .object(uploadEnum.getDir() + fileName + "." + getFileExtension(file.getOriginalFilename()))
+                    .headers(Map.of(Const.CONTENT_TYPE, contentType))
+                    .object(uploadEnum.getDir() + fileName + "." + extension)
                     .stream(stream, file.getSize(), -1)
                     .build();
             client.putObject(args);
-            return "/" + bucketName + "/" + uploadEnum.getDir() + fileName + "." + getFileExtension(file.getOriginalFilename());
         }
-        log.error("--------------------上传文件格式不正确--------------------");
-        throw new FileUploadException("上传文件类型错误");
+        return "/" + bucketName + "/" + uploadEnum.getDir() + fileName + "." + extension;
     }
 
     /**
@@ -100,20 +108,18 @@ public class FileUploadUtils {
      * @return 上传后的文件地址
      */
     public String upload(UploadEnum uploadEnum, MultipartFile file, String fileName, String dir) throws FileUploadException, ServerException, InsufficientDataException, ErrorResponseException, IOException, NoSuchAlgorithmException, InvalidKeyException, InvalidResponseException, XmlParserException, InternalException {
-        isCheck(uploadEnum, file);
-        if (isFormatFile(file.getOriginalFilename(), uploadEnum.getFormat())) {
-            InputStream stream = file.getInputStream();
+        String contentType = validateFile(uploadEnum, file);
+        String extension = getFileExtension(file.getOriginalFilename()).toLowerCase(Locale.ROOT);
+        try (InputStream stream = file.getInputStream()) {
             PutObjectArgs args = PutObjectArgs.builder()
                     .bucket(bucketName)
-                    .headers(Map.of(Const.CONTENT_TYPE, Objects.requireNonNull(file.getContentType())))
-                    .object(uploadEnum.getDir() + dir + "/" + fileName + "." + getFileExtension(file.getOriginalFilename()))
+                    .headers(Map.of(Const.CONTENT_TYPE, contentType))
+                    .object(uploadEnum.getDir() + dir + "/" + fileName + "." + extension)
                     .stream(stream, file.getSize(), -1)
                     .build();
             client.putObject(args);
-            return "/" + bucketName + "/" + uploadEnum.getDir() + dir + "/" + fileName + "." + getFileExtension(file.getOriginalFilename());
         }
-        log.error("--------------------上传文件格式不正确--------------------");
-        throw new FileUploadException("上传文件类型错误");
+        return "/" + bucketName + "/" + uploadEnum.getDir() + dir + "/" + fileName + "." + extension;
     }
 
     /**
@@ -134,17 +140,64 @@ public class FileUploadUtils {
     }
 
     /**
+     * 校验文件扩展名及真实文件头，并返回服务端确定的 Content-Type
+     */
+    private String validateFile(UploadEnum uploadEnum, MultipartFile file) throws FileUploadException {
+        isCheck(uploadEnum, file);
+        String originalFilename = file.getOriginalFilename();
+        if (originalFilename == null || originalFilename.isBlank()) {
+            throw new FileUploadException("上传文件名不能为空");
+        }
+        String extension = getFileExtension(originalFilename).toLowerCase(Locale.ROOT);
+        boolean allowed = uploadEnum.getFormat().stream().anyMatch(ext -> ext.equalsIgnoreCase(extension));
+        String contentType = CONTENT_TYPE_MAP.get(extension);
+        if (!allowed || contentType == null) {
+            log.error("--------------------上传文件格式不正确--------------------");
+            throw new FileUploadException("上传文件类型错误");
+        }
+        try (InputStream inputStream = file.getInputStream()) {
+            if (!matchesImageHeader(inputStream, extension)) {
+                log.error("--------------------上传文件内容与扩展名不匹配--------------------");
+                throw new FileUploadException("上传文件内容与扩展名不匹配");
+            }
+        } catch (IOException e) {
+            log.error("读取上传文件失败", e);
+            throw new FileUploadException("读取上传文件失败");
+        }
+        return contentType;
+    }
+
+    /**
+     * 根据文件头魔数判断图片真实类型
+     */
+    private boolean matchesImageHeader(InputStream inputStream, String extension) throws IOException {
+        byte[] header = inputStream.readNBytes(12);
+        return switch (extension) {
+            case ImageConst.JPG, ImageConst.JPEG ->
+                    header.length >= 3 && (header[0] & 0xFF) == 0xFF && (header[1] & 0xFF) == 0xD8 && (header[2] & 0xFF) == 0xFF;
+            case ImageConst.PNG -> header.length >= 8
+                    && (header[0] & 0xFF) == 0x89 && header[1] == 'P' && header[2] == 'N' && header[3] == 'G'
+                    && header[4] == 0x0D && header[5] == 0x0A && header[6] == 0x1A && header[7] == 0x0A;
+            case ImageConst.GIF -> header.length >= 4
+                    && header[0] == 'G' && header[1] == 'I' && header[2] == 'F' && header[3] == '8';
+            case ImageConst.WEBP -> header.length >= 12
+                    && header[0] == 'R' && header[1] == 'I' && header[2] == 'F' && header[3] == 'F'
+                    && header[8] == 'W' && header[9] == 'E' && header[10] == 'B' && header[11] == 'P';
+            default -> false;
+        };
+    }
+
+    /**
      * 获取文件后缀
      *
      * @param originalFilename 文件名
      * @return 文件后缀
      */
     public String getFileExtension(String originalFilename) {
-        String fileExtension = null;
-        if (originalFilename != null) {
-            fileExtension = originalFilename.substring(originalFilename.lastIndexOf(".") + 1);
-        }
-        return fileExtension;
+        if (originalFilename == null) return "";
+        int dotIndex = originalFilename.lastIndexOf('.');
+        if (dotIndex < 0 || dotIndex == originalFilename.length() - 1) return "";
+        return originalFilename.substring(dotIndex + 1);
     }
 
 
