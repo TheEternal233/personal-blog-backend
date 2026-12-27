@@ -89,6 +89,9 @@ public class SecurityHandler {
         });
         userService.userLoginStatus(user.getUser().getId(), user.getUser().getRegisterType());
         String loginName = request.getParameter(USER_NAME);
+        if (loginName == null || loginName.isBlank()) {
+            loginName = user.getUser().getUsername();
+        }
         if (loginName != null && !loginName.isBlank()) {
             redisCache.deleteObject(LOGIN_FAIL_PREFIX + loginName);
         }
@@ -106,8 +109,7 @@ public class SecurityHandler {
             AuthenticationException exception
     ) throws IOException {
         String loginName = request.getParameter(USER_NAME);
-        // 第三方登录失败不计入普通密码登录失败次数
-        if (loginName != null && !loginName.isBlank() && request.getHeader(Const.FRONTEND_LOGIN_TYPE) == null) {
+        if (loginName != null && !loginName.isBlank()) {
             String failKey = LOGIN_FAIL_PREFIX + loginName;
             Long count = redisCache.increment(failKey, 1L);
             if (count != null && count == 1L) {

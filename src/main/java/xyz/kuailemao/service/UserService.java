@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.extension.service.IService;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.web.multipart.MultipartFile;
 import xyz.kuailemao.domain.dto.*;
+import xyz.kuailemao.domain.entity.LoginUser;
 import xyz.kuailemao.domain.entity.User;
 import xyz.kuailemao.domain.response.ResponseResult;
 import xyz.kuailemao.domain.vo.UserAccountVO;
@@ -42,6 +43,15 @@ public interface UserService extends IService<User>, UserDetailsService {
      * @param type 登录类型
      */
     void userLoginStatus(Long id, Integer type);
+
+    /**
+     * 构建登录用户及其角色权限
+     *
+     * @param user            用户实体
+     * @param equipmentHeader 客户端类型请求头
+     * @return 登录用户
+     */
+    LoginUser handlerLogin(User user, String equipmentHeader);
 
     /**
      * 用户注册

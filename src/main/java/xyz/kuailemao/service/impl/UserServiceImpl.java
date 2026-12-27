@@ -109,61 +109,26 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
 
         HttpServletRequest request = SecurityUtils.getCurrentHttpRequest();
         String equipmentHeader = null;
-        String typeHeader = null;
-        String accessToken = null;
         if (request != null) {
             equipmentHeader = request.getHeader(Const.TYPE_HEADER);
-            typeHeader = request.getHeader(Const.FRONTEND_LOGIN_TYPE);
-            accessToken = request.getHeader(Const.FRONTEND_THIRD_LOGIN_TOKEN);
         }
-        // 普通账号密码登录检查失败锁定，第三方登录不参与计数
-        if (typeHeader == null && username != null) {
+        // 账号密码登录检查失败锁定
+        if (username != null) {
             Object failValue = redisCache.redisTemplate.opsForValue().get(LOGIN_FAIL_PREFIX + username);
             if (failValue != null && Long.parseLong(String.valueOf(failValue)) >= LOGIN_FAIL_MAX) {
                 throw new BadCredentialsException("登录失败次数过多，请15分钟后再试");
             }
         }
-        User user = null;
-        // 判断是否第三方登录
-        if (typeHeader != null) {
-            // getee
-            if (typeHeader.equals(RegisterOrLoginTypeEnum.GITEE.getStrategy())) {
-                String result = HttpUtils.sendGet(UrlEnum.GITEE_USER_INFO.getUrl(), "access_token=" + accessToken);
-                JSONObject jsonObject = JSON.parseObject(result);
-                Integer uuid = (Integer) jsonObject.get(SQLConst.ID);
-                user = userMapper.selectById(uuid);
-            }
-            // github
-            if (typeHeader.equals(RegisterOrLoginTypeEnum.GITHUB.getStrategy())) {
-                OkHttpClient client = okHttpClient;
-                Headers headers = new Headers.Builder()
-                        .add(RequestHeaderEnum.GITHUB_USER_INFO.getHeader(), RequestHeaderEnum.GITHUB_USER_INFO.getContent())
-                        .add(RespConst.TOKEN_HEADER, RespConst.TOKEN_PREFIX + accessToken)
-                        .build();
-                Request getRequest = new Request.Builder()
-                        .url(UrlEnum.GITHUB_USER_INFO.getUrl())
-                        .method(UrlEnum.GITHUB_USER_INFO.getMethod(), null)
-                        .headers(headers)
-                        .build();
-                try (Response response = client.newCall(getRequest).execute()) {
-                    JSONObject jsonObject;
-                    if (response.body() != null) {
-                        jsonObject = JSON.parseObject(response.body().string());
-                        Integer uuid = (Integer) jsonObject.get(SQLConst.ID);
-                        user = userMapper.selectById(uuid);
-                    }
-                } catch (IOException e) {
-                    throw new RuntimeException(e);
-                }
-
-            }
-        } else {
-            user = findAccountByNameOrEmail(username);
-        }
+        // 第三方登录已改为一次性票据换取登录态，这里只处理本站账号密码登录
+        User user = findAccountByNameOrEmail(username);
         // 2. 判断用户是否存在
         if (ObjectUtils.isEmpty(user)) {
             // 不存在，抛出异常
             throw new UsernameNotFoundException(RespConst.USERNAME_OR_PASSWORD_ERROR_MSG);
+        }
+        // 第三方账号禁止使用账号密码登录，只能通过 OAuth 一次性票据登录
+        if (!Objects.equals(user.getRegisterType(), RegisterOrLoginTypeEnum.EMAIL.getRegisterType())) {
+            throw new BadCredentialsException("第三方账号请使用第三方登录");
         }
         return handlerLogin(user, equipmentHeader);
     }
