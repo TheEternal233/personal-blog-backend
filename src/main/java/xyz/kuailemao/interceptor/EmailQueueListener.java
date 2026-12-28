@@ -19,17 +19,20 @@ import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.context.Context;
 import xyz.kuailemao.constants.RabbitConst;
 import xyz.kuailemao.constants.RedisConst;
+import xyz.kuailemao.constants.WebsiteInfoConst;
 import xyz.kuailemao.domain.email.CommentEmail;
 import xyz.kuailemao.domain.email.LeaveWordEmail;
 import xyz.kuailemao.domain.email.ReplyCommentEmail;
 import xyz.kuailemao.domain.entity.Comment;
 import xyz.kuailemao.domain.entity.LeaveWord;
 import xyz.kuailemao.domain.entity.User;
+import xyz.kuailemao.domain.entity.WebsiteInfo;
 import xyz.kuailemao.enums.MailboxAlertsEnum;
 import xyz.kuailemao.mapper.CommentMapper;
 import xyz.kuailemao.mapper.EmailInformMapper;
 import xyz.kuailemao.mapper.LeaveWordMapper;
 import xyz.kuailemao.mapper.UserMapper;
+import xyz.kuailemao.mapper.WebsiteInfoMapper;
 import xyz.kuailemao.utils.DateUtils;
 import xyz.kuailemao.utils.RedisCache;
 import xyz.kuailemao.utils.TimeUtils;
@@ -68,6 +71,9 @@ public class EmailQueueListener {
 
     @Resource
     private LeaveWordMapper leaveWordMapper;
+
+    @Resource
+    private WebsiteInfoMapper websiteInfoMapper;
 
     @Value("${SPRING_USERNAME}")
     private String username;
@@ -172,11 +178,11 @@ public class EmailQueueListener {
             ));
         } else if (MailboxAlertsEnum.FRIEND_LINK_APPLICATION.getCodeStr().equals(type)) {
             mimeMessage = sendHtmlMail(email, MailboxAlertsEnum.FRIEND_LINK_APPLICATION.getSubject(), MailboxAlertsEnum.FRIEND_LINK_APPLICATION.getTemplateName(), Map.of(
-                    "name", data.get("name"),
-                    "url", data.get("url"),
-                    "description", data.get("description"),
-                    "background", data.get("background"),
-                    "linkEmail", data.get("linkEmail"),
+                    "name", String.valueOf(data.get("name")),
+                    "url", String.valueOf(data.get("url")),
+                    "description", String.valueOf(data.get("description")),
+                    "background", toAbsoluteUrl((String) data.get("background")),
+                    "linkEmail", String.valueOf(data.get("linkEmail")),
                     "toUrl", webIndexPath,
                     "verifyCode", linkApplyRedirectUri + "?verifyCode=" + encode
             ));
@@ -191,7 +197,7 @@ public class EmailQueueListener {
                     "type", commentEmail.getType(),
                     "title", commentEmail.getTitle(),
                     "url", commentEmail.getUrl(),
-                    "avatar", commentEmail.getAvatar(),
+                    "avatar", toAbsoluteUrl(commentEmail.getAvatar()),
                     "nickname", commentEmail.getNickname(),
                     "content", commentEmail.getContent(),
                     "time", commentEmail.getTime()
@@ -201,7 +207,7 @@ public class EmailQueueListener {
         }else if (MailboxAlertsEnum.MESSAGE_NOTIFICATION_EMAIL.getCodeStr().equals(type)) {
             mimeMessage = sendHtmlMail(email, MailboxAlertsEnum.MESSAGE_NOTIFICATION_EMAIL.getSubject(), MailboxAlertsEnum.MESSAGE_NOTIFICATION_EMAIL.getTemplateName(), Map.of(
                     "toUrl", leaveWordEmail.getUrl(),
-                    "avatar", leaveWordEmail.getAvatar(),
+                    "avatar", toAbsoluteUrl(leaveWordEmail.getAvatar()),
                     "nickname", leaveWordEmail.getNickname(),
                     "content", leaveWordEmail.getContent(),
                     "time", leaveWordEmail.getTime()
@@ -226,11 +232,11 @@ public class EmailQueueListener {
                 Map.entry("type", replyCommentEmail.getType()),
                 Map.entry("title", replyCommentEmail.getTitle()),
                 Map.entry("url", replyCommentEmail.getUrl()),
-                Map.entry("avatar", replyCommentEmail.getAvatar()),
+                Map.entry("avatar", toAbsoluteUrl(replyCommentEmail.getAvatar())),
                 Map.entry("nickname", replyCommentEmail.getNickname()),
                 Map.entry("content", replyCommentEmail.getContent()),
                 Map.entry("time", replyCommentEmail.getTime()),
-                Map.entry("replyAvatar", replyCommentEmail.getReplyAvatar()),
+                Map.entry("replyAvatar", toAbsoluteUrl(replyCommentEmail.getReplyAvatar())),
                 Map.entry("replyNickname", replyCommentEmail.getReplyNickname()),
                 Map.entry("replyContent", replyCommentEmail.getReplyContent()),
                 Map.entry("replyTime", replyCommentEmail.getReplyTime())
@@ -265,6 +271,33 @@ public class EmailQueueListener {
     }
 
     /**
+     * 将站内相对路径转换为邮件客户端可直接访问的完整地址
+     */
+    private String toAbsoluteUrl(String url) {
+        if (url == null || url.isBlank()) {
+            return "";
+        }
+        if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("data:")) {
+            return url;
+        }
+        String base = webIndexPath != null && webIndexPath.endsWith("/")
+                ? webIndexPath.substring(0, webIndexPath.length() - 1)
+                : webIndexPath;
+        return base + (url.startsWith("/") ? url : "/" + url);
+    }
+
+    /**
+     * 获取站点 Logo 的完整公网地址
+     */
+    private String resolveLogoUrl() {
+        WebsiteInfo websiteInfo = websiteInfoMapper.selectById(WebsiteInfoConst.WEBSITE_INFO_ID);
+        if (websiteInfo != null && websiteInfo.getWebmasterAvatar() != null && !websiteInfo.getWebmasterAvatar().isBlank()) {
+            return toAbsoluteUrl(websiteInfo.getWebmasterAvatar());
+        }
+        return webIndexPath;
+    }
+
+    /**
      * 发送htm模板邮件
      *
      * @param toEmail      发送人
@@ -282,6 +315,7 @@ public class EmailQueueListener {
             helper.setFrom(username);
             Context context = new Context();
             context.setVariables(model);
+            context.setVariable("logo", resolveLogoUrl());
             String htmlContent = templateEngine.process(templateName, context);
             helper.setText(htmlContent, true);
         } catch (MessagingException e) {
