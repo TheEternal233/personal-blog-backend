@@ -15,6 +15,7 @@ import xyz.kuailemao.domain.vo.RoleByIdVO;
 import xyz.kuailemao.domain.vo.RoleVO;
 import xyz.kuailemao.mapper.RoleMapper;
 import xyz.kuailemao.mapper.RoleMenuMapper;
+import xyz.kuailemao.service.PermissionService;
 import xyz.kuailemao.service.RoleMenuService;
 import xyz.kuailemao.service.RoleService;
 import xyz.kuailemao.utils.StringUtils;
@@ -39,6 +40,9 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, Role> implements Ro
 
     @Resource
     private RoleMenuService roleMenuService;
+
+    @Resource
+    private PermissionService permissionService;
 
     @Override
     public ResponseResult<List<RoleVO>> selectAll() {
@@ -66,6 +70,7 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, Role> implements Ro
     @Override
     public ResponseResult<Void> updateStatus(Long id, Integer status) {
         if (roleMapper.updateById(new Role().setId(id).setStatus(status)) > 0) {
+            permissionService.evictAllPermissionCache();
             return ResponseResult.success();
         }
         return ResponseResult.failure();
@@ -98,6 +103,7 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, Role> implements Ro
             roleMenuMapper.delete(new LambdaQueryWrapper<RoleMenu>().eq(RoleMenu::getRoleId, role.getId()));
             List<RoleMenu> roleMenus = roleDTO.getMenuIds().stream().map(menuId -> new RoleMenu(role.getId(), menuId)).toList();
             roleMenuService.saveBatch(roleMenus);
+            permissionService.evictAllPermissionCache();
         }
         return ResponseResult.success();
     }
@@ -107,6 +113,7 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, Role> implements Ro
     public ResponseResult<Void> deleteRole(List<Long> ids) {
         if (roleMapper.deleteBatchIds(ids) > 0) {
             roleMenuMapper.deleteBatchIds(ids);
+            permissionService.evictAllPermissionCache();
             return ResponseResult.success();
         }
         return ResponseResult.failure();

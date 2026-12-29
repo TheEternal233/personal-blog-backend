@@ -29,6 +29,7 @@ import xyz.kuailemao.domain.vo.RoleUserVO;
 import xyz.kuailemao.mapper.RoleMapper;
 import xyz.kuailemao.mapper.UserMapper;
 import xyz.kuailemao.mapper.UserRoleMapper;
+import xyz.kuailemao.service.PermissionService;
 import xyz.kuailemao.service.UserRoleService;
 
 import java.util.ArrayList;
@@ -52,6 +53,9 @@ public class UserRoleServiceImpl extends ServiceImpl<UserRoleMapper, UserRole> i
 
     @Resource
     private RoleMapper roleMapper;
+
+    @Resource
+    private PermissionService permissionService;
 
     public List<RoleUserVO> selectRoleUser(Long roleId, String username, String email,Integer type) {
         LambdaQueryWrapper<UserRole> wrapper = new LambdaQueryWrapper<>();
@@ -157,7 +161,10 @@ public class UserRoleServiceImpl extends ServiceImpl<UserRoleMapper, UserRole> i
                 userRoles.add(UserRole.builder().roleId(roleId).userId(userId).build());
             });
         });
-        if (saveBatch(userRoles)) return ResponseResult.success();
+        if (saveBatch(userRoles)) {
+            userIds.forEach(permissionService::evictUserPermissionCache);
+            return ResponseResult.success();
+        }
 
         return ResponseResult.failure();
     }
@@ -166,6 +173,7 @@ public class UserRoleServiceImpl extends ServiceImpl<UserRoleMapper, UserRole> i
     public ResponseResult<Void> deleteRoleUser(RoleUserDTO roleUserDTO) {
         int isDelete = userRoleMapper.delete(new LambdaQueryWrapper<UserRole>().in(UserRole::getUserId, roleUserDTO.getUserId()).in(UserRole::getRoleId, roleUserDTO.getRoleId()));
         if (isDelete > 0) {
+            roleUserDTO.getUserId().forEach(permissionService::evictUserPermissionCache);
             return ResponseResult.success();
         }
         return ResponseResult.failure();

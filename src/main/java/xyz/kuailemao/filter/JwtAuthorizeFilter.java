@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.ObjectUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 import xyz.kuailemao.domain.entity.LoginUser;
+import xyz.kuailemao.service.impl.PermissionServiceImpl;
 import xyz.kuailemao.utils.JwtUtils;
 
 import java.io.IOException;
@@ -29,26 +30,27 @@ public class JwtAuthorizeFilter extends OncePerRequestFilter {
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain) throws ServletException, IOException {
+        try {
+            // 提取 Header
+            String authorization = request.getHeader("Authorization");
+            // 解析jwt
+            DecodedJWT jwt = jwtUtils.resolveJwt(authorization);
 
-        // 提取 Header
-        String authorization = request.getHeader("Authorization");
-        // 解析jwt
-        DecodedJWT jwt = jwtUtils.resolveJwt(authorization);
-
-         if (!ObjectUtils.isEmpty(jwt)) {
-            // 获取UserDetails
-            LoginUser user = (LoginUser) jwtUtils.toUser(jwt);
-            // 创建认证对象
-            UsernamePasswordAuthenticationToken authentication =
-                    new UsernamePasswordAuthenticationToken(user, null, user.getAuthorities());
-            // 保存认证详细信息
-            authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-            // 验证通过，设置上下文中
-            SecurityContextHolder.getContext().setAuthentication(authentication);
+             if (!ObjectUtils.isEmpty(jwt)) {
+                // 获取UserDetails
+                LoginUser user = (LoginUser) jwtUtils.toUser(jwt);
+                // 创建认证对象
+                UsernamePasswordAuthenticationToken authentication =
+                        new UsernamePasswordAuthenticationToken(user, null, user.getAuthorities());
+                // 保存认证详细信息
+                authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                // 验证通过，设置上下文中
+                SecurityContextHolder.getContext().setAuthentication(authentication);
+            }
+            filterChain.doFilter(request, response);
+        } finally {
+            // 请求结束清理请求级权限缓存，避免线程复用时串数据
+            PermissionServiceImpl.clearRequestCache();
         }
-        filterChain.doFilter(request, response);
-
-
-
     }
 }

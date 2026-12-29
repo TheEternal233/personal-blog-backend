@@ -6,23 +6,17 @@ import com.auth0.jwt.algorithms.Algorithm;
 import com.auth0.jwt.exceptions.JWTVerificationException;
 import com.auth0.jwt.interfaces.Claim;
 import com.auth0.jwt.interfaces.DecodedJWT;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import jakarta.annotation.Resource;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Component;
 import xyz.kuailemao.constants.RedisConst;
-import xyz.kuailemao.constants.SecurityConst;
 import xyz.kuailemao.domain.entity.*;
-import xyz.kuailemao.mapper.PermissionMapper;
-import xyz.kuailemao.mapper.RoleMapper;
-import xyz.kuailemao.mapper.RolePermissionMapper;
-import xyz.kuailemao.mapper.UserRoleMapper;
+import xyz.kuailemao.service.PermissionService;
 
 import java.util.*;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
 
 /**
  * @author kuailemao
@@ -194,32 +188,10 @@ public class JwtUtils {
     }
 
     @Resource
-    private UserRoleMapper userRoleMapper;
-    @Resource
-    private RoleMapper roleMapper;
-    @Resource
-    private RolePermissionMapper rolePermissionMapper;
-    @Resource
-    private PermissionMapper permissionMapper;
+    private PermissionService permissionService;
 
-    // 查询jwt角色&权限
+    // 获取jwt角色&权限（走 Redis + 请求级缓存，避免每次请求查库）
     private List<String> getAuthorities(Long userId) {
-        // 查询用户角色
-        List<UserRole> userRoles = userRoleMapper.selectList(new LambdaQueryWrapper<UserRole>().eq(UserRole::getUserId, userId));
-        List<Role> roles = userRoles.stream().map(role -> roleMapper.selectById(role.getRoleId())).toList();
-        if (roles.isEmpty()){
-            return Collections.emptyList();
-        }else{
-            // 查询权限关系表
-            List<RolePermission> rolePermissions = rolePermissionMapper.selectBatchIds(roles.stream().map(Role::getId).toList());
-            // 查询角色权限
-            List<Long> pIds = rolePermissions.stream().map(RolePermission::getPermissionId).toList();
-            List<Permission> permissions = permissionMapper.selectBatchIds(pIds);
-            // 组合角色，权限
-            List<String> list = permissions.stream().map(Permission::getPermissionKey).collect(Collectors.toList());
-            roles.forEach(role -> list.add(SecurityConst.ROLE_PREFIX + role.getRoleKey()));
-            list.addAll(roles.stream().map(Role::getRoleKey).toList());
-            return list;
-        }
+        return permissionService.getUserPermissions(userId);
     }
 }

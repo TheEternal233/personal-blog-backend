@@ -3,8 +3,11 @@ package xyz.kuailemao.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import jakarta.annotation.Resource;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import xyz.kuailemao.constants.SecurityConst;
 import xyz.kuailemao.domain.dto.PermissionDTO;
 import xyz.kuailemao.domain.entity.*;
 import xyz.kuailemao.domain.response.ResponseResult;
@@ -49,6 +52,9 @@ public class PermissionServiceImpl extends ServiceImpl<PermissionMapper, Permiss
     // ========== Redis Key 常量 ==========
     private static final String USER_PERMISSION_KEY = "user:permission:";
     private static final long PERMISSION_TTL = 30;
+    // Redis 无法保存空 list，用占位值保证"无权限"结果也能被缓存
+    private static final String EMPTY_PERMISSION_MARKER = "__NO_PERMISSION__";
+    private static final long EMPTY_PERMISSION_TTL = 5;
     @Override
     public List<PermissionVO> selectPermission(String permissionDesc, String permissionKey, Long permissionMenuId) {
         LambdaQueryWrapper<Permission> wrapper = new LambdaQueryWrapper<>();
@@ -114,6 +120,7 @@ public class PermissionServiceImpl extends ServiceImpl<PermissionMapper, Permiss
         });
 
         if (this.saveOrUpdate(permission)) {
+            evictAllPermissionCache();
             return ResponseResult.success();
         }
         return ResponseResult.failure();
@@ -131,6 +138,7 @@ public class PermissionServiceImpl extends ServiceImpl<PermissionMapper, Permiss
         if (permissionMapper.deleteById(id) > 0) {
             // 删除关系
             rolePermissionMapper.delete(new LambdaQueryWrapper<RolePermission>().eq(RolePermission::getPermissionId, id));
+            evictAllPermissionCache();
             return ResponseResult.success();
         }
         return ResponseResult.failure();
@@ -149,45 +157,46 @@ public class PermissionServiceImpl extends ServiceImpl<PermissionMapper, Permiss
 
         String cacheKey = USER_PERMISSION_KEY + userId;
 
-        // 2. 查 Redis
-        Object obj = redisCache.getCacheList(cacheKey);
-        List<String> cached = null;
-        if (obj instanceof List<?>) {
-            cached = (List<String>) obj;
-        }
-        if (cached != null) {
-            reqCache.put(userId, cached);  // 放入请求级缓存
+        // 2. 查 Redis（注意：key 不存在时 range 返回空集合而不是 null）
+        List<String> cached = redisCache.getCacheList(cacheKey);
+        if (cached != null && !cached.isEmpty()) {
+            if (cached.size() == 1 && EMPTY_PERMISSION_MARKER.equals(cached.get(0))) {
+                List<String> empty = Collections.emptyList();
+                reqCache.put(userId, empty);
+                return empty;
+            }
+            reqCache.put(userId, cached);
             return cached;
         }
 
         // 3. Redis没有，查数据库
-        List<String> permissions = loadPermissionsFromDb(userId);
+        List<String> authorities = loadAuthoritiesFromDb(userId);
 
-        // 4. 写入 Redis（空值也缓存）
-        if (permissions == null || permissions.isEmpty()) {
-            List<String> empty = new ArrayList<>();  // 可变的空列表
-            redisCache.setCacheList(cacheKey, empty);
-            redisCache.expire(cacheKey, 5, TimeUnit.MINUTES);
+        // 4. 写入 Redis（空权限用占位值缓存，短过期）
+        if (authorities.isEmpty()) {
+            redisCache.setCacheList(cacheKey, new ArrayList<>(List.of(EMPTY_PERMISSION_MARKER)));
+            redisCache.expire(cacheKey, EMPTY_PERMISSION_TTL, TimeUnit.MINUTES);
+            List<String> empty = Collections.emptyList();
             reqCache.put(userId, empty);
-            return empty; // 空值短过期
-        } else {
-            redisCache.setCacheList(cacheKey, permissions);
-            redisCache.expire(cacheKey, PERMISSION_TTL, TimeUnit.MINUTES);
+            return empty;
         }
+        redisCache.setCacheList(cacheKey, authorities);
+        redisCache.expire(cacheKey, PERMISSION_TTL, TimeUnit.MINUTES);
 
         // 5. 放入请求级缓存
-        reqCache.put(userId, permissions);
-        return permissions;
+        reqCache.put(userId, authorities);
+        return authorities;
     }
 
-    // 清理请求级缓存（在拦截器中调用）
+    // 清理请求级缓存（请求结束时调用）
     public static void clearRequestCache() {
         REQUEST_CACHE.remove();
     }
+
     /**
-     * 从数据库加载权限（对应日志里的查询链）
+     * 从数据库加载用户的权限字符与角色字符
      */
-    protected  List<String> loadPermissionsFromDb(Long userId) {
+    protected List<String> loadAuthoritiesFromDb(Long userId) {
         // 1. 查用户角色 sys_user_role
         List<UserRole> userRoles = userRoleMapper.selectList(
                 new LambdaQueryWrapper<UserRole>()
@@ -214,6 +223,13 @@ public class PermissionServiceImpl extends ServiceImpl<PermissionMapper, Permiss
             return new ArrayList<>();
         }
 
+        // 角色字符（保留 ROLE_ 前缀与原始字符两种形式，与原 JwtUtils 行为一致）
+        List<String> authorities = new ArrayList<>();
+        roles.forEach(role -> {
+            authorities.add(SecurityConst.ROLE_PREFIX + role.getRoleKey());
+            authorities.add(role.getRoleKey());
+        });
+
         List<Long> validRoleIds = roles.stream()
                 .map(Role::getId)
                 .collect(Collectors.toList());
@@ -225,7 +241,7 @@ public class PermissionServiceImpl extends ServiceImpl<PermissionMapper, Permiss
         );
 
         if (rolePermissions.isEmpty()) {
-            return new ArrayList<>();
+            return authorities;
         }
 
         List<Long> permissionIds = rolePermissions.stream()
@@ -240,26 +256,33 @@ public class PermissionServiceImpl extends ServiceImpl<PermissionMapper, Permiss
                         .eq(Permission::getIsDeleted, 0)
         );
 
-        // 返回权限字符列表
-        return permissions.stream()
+        permissions.stream()
                 .map(Permission::getPermissionKey)
                 .filter(Objects::nonNull)
-                .collect(Collectors.toList());
+                .forEach(authorities::add);
+        return authorities;
     }
 
     @Override
     public void evictUserPermissionCache(Long userId) {
         redisCache.deleteObject(USER_PERMISSION_KEY + userId);
+        REQUEST_CACHE.get().remove(userId);
     }
 
     @Override
     @SuppressWarnings("unchecked")
     public void evictAllPermissionCache() {
-        // 用 keys 查找所有 user:permission:* 的 key
-        // TODO: 生产环境需改用 SCAN 命令，避免 KEYS 阻塞 Redis
-        Collection<String> keys = redisCache.keys(USER_PERMISSION_KEY + "*");
-        if (keys != null && !keys.isEmpty()) {
+        // 使用 SCAN 增量扫描，避免 KEYS 阻塞 Redis
+        List<String> keys = new ArrayList<>();
+        try (Cursor<Object> cursor = redisCache.redisTemplate.scan(
+                ScanOptions.scanOptions().match(USER_PERMISSION_KEY + "*").count(100).build())) {
+            while (cursor.hasNext()) {
+                keys.add(String.valueOf(cursor.next()));
+            }
+        }
+        if (!keys.isEmpty()) {
             redisCache.deleteObject(keys);
         }
+        clearRequestCache();
     }
 }

@@ -13,6 +13,7 @@ import xyz.kuailemao.domain.response.ResponseResult;
 import xyz.kuailemao.domain.vo.RoleAllVO;
 import xyz.kuailemao.mapper.RoleMapper;
 import xyz.kuailemao.mapper.RolePermissionMapper;
+import xyz.kuailemao.service.PermissionService;
 import xyz.kuailemao.service.RolePermissionService;
 
 import java.util.List;
@@ -31,6 +32,9 @@ public class RolePermissionServiceImpl extends ServiceImpl<RolePermissionMapper,
 
     @Resource
     private RolePermissionMapper rolePermissionMapper;
+
+    @Resource
+    private PermissionService permissionService;
 
     /**
      * 根据权限ID查询角色（0=拥有该权限，1=未拥有该权限）
@@ -102,7 +106,11 @@ public class RolePermissionServiceImpl extends ServiceImpl<RolePermissionMapper,
 
         // 3. 批量保存
         boolean saveSuccess = saveBatch(rolePermissions);
-        return saveSuccess ? ResponseResult.success() : ResponseResult.failure("保存失败");
+        if (saveSuccess) {
+            permissionService.evictAllPermissionCache();
+            return ResponseResult.success();
+        }
+        return ResponseResult.failure("保存失败");
     }
 
     /**
@@ -124,6 +132,10 @@ public class RolePermissionServiceImpl extends ServiceImpl<RolePermissionMapper,
                 .in(RolePermission::getPermissionId, permissionIds);
 
         int deleteCount = rolePermissionMapper.delete(wrapper);
-        return deleteCount > 0 ? ResponseResult.success() : ResponseResult.failure("删除失败，无匹配数据");
+        if (deleteCount > 0) {
+            permissionService.evictAllPermissionCache();
+            return ResponseResult.success();
+        }
+        return ResponseResult.failure("删除失败，无匹配数据");
     }
 }
