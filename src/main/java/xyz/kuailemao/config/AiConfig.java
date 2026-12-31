@@ -93,14 +93,8 @@ public class AiConfig {
         @Primary
         @Bean
         public EmbeddingModel embeddingModel() {
-            OpenAiApi openAiApi = OpenAiApi.builder()
-                    .baseUrl(siliconEndpoint)
-                    .apiKey(siliconApiKey)
-                    .build();
-            OpenAiEmbeddingOptions options = OpenAiEmbeddingOptions.builder()
-                    .model(siliconEmbeddingModel)
-                    .build();
-            return new OpenAiEmbeddingModel(openAiApi, MetadataMode.EMBED, options);
+            // Volcengine Ark multimodal embedding (doubao-embedding-vision-251215), 1024 dims
+            return new ArkMultimodalEmbeddingModel(siliconApiKey, siliconEndpoint, siliconEmbeddingModel, 1024);
         }
 
         /**

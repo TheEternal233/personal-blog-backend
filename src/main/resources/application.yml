@@ -10,7 +10,7 @@ spring:
     vectorstore:
       qdrant:
         host: ${LINUX_HOST}
-        port: 6334
+        port: 64534
         api-key: ${QDRANT_API_KEY}
         collection-name: ai_knowledge
         initialize-schema: true
@@ -18,17 +18,18 @@ spring:
     #zhipuai:
     openai:
       api-key: ${AI_API_KEY}
-      base-url: https://api.siliconflow.cn
+      base-url: https://ark.cn-beijing.volces.com/api/v3
       embedding:
         options:
-          model: BAAI/bge-m3
+          model: doubao-embedding-vision-251215
           connect-timeout: 60s
           read-timeout: 120s
           enable: true
 
       chat:
+        completions-path: /chat/completions
         options:
-          model: deepseek-ai/DeepSeek-V4-Flash
+          model: doubao-seed-2-1-pro-260915
           connect-timeout: 60s
           read-timeout: 120s
 
@@ -166,7 +167,7 @@ web:
 
 # CORS 白名单，仅允许这些 Origin 跨域访问（逗号分隔）
 cors:
-  allowed-origins: http://frp-cup.com:12088,http://192.168.100.132,http://192.168.100.132/admin,http://192.168.100.132:99,http://192.168.100.132:6678,http://127.0.0.1,http://127.0.0.1:99,http://127.0.0.1:6678,http://localhost:99,http://localhost:6678
+  allowed-origins: http://frp-cup.com:12088,http://192.168.100.132,http://192.168.100.132/admin,http://192.168.100.132:99,http://192.168.100.132:64678,http://127.0.0.1,http://127.0.0.1:99,http://127.0.0.1:64678,http://localhost:99,http://localhost:64678
 
 minio:
   endpoint: http://127.0.0.1:9000
