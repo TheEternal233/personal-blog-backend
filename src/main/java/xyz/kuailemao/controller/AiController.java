@@ -7,7 +7,7 @@ import org.springframework.http.MediaType;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-import reactor.core.publisher.Disposable;
+import reactor.core.Disposable;
 import xyz.kuailemao.domain.entity.AiMessage;
 import xyz.kuailemao.domain.entity.AiSession;
 import xyz.kuailemao.domain.response.Result;

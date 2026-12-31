@@ -27,8 +27,11 @@ import xyz.kuailemao.utils.SecurityUtils;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+
+import reactor.core.publisher.Flux;
 
 @Slf4j
 @Service
@@ -120,26 +123,12 @@ public class AiServiceImpl implements AiService {
         redisTemplate.delete(REDIS_CHAT_PREFIX + id);
     }
 
-    // ===================== 带记忆聊天=====================
+    // ===================== 带记忆聊天（同步） =====================
     @Override
     public String chatWithMemory(Long sessionId, String userMessage) {
-
-        AiSession existSession = aiSessionMapper.selectById(sessionId);
-        //不存在则自动创建
-        if (existSession == null) {
-            // 会话不存在，自动创建
-            AiSession newSession = new AiSession();
-            newSession.setId(sessionId);
-            newSession.setUserId(SecurityUtils.getUserId());
-            newSession.setTitle(""); // 初始标题为空，首次聊天时生成
-            newSession.setPreview("这是AI对话预览");
-            newSession.setCreatedAt(LocalDateTime.now());
-            newSession.setUpdatedAt(LocalDateTime.now());
-            aiSessionMapper.insert(newSession);
-            existSession = newSession;
-        }
-
-        saveMessage(sessionId, "user", userMessage);
+        Long userId = SecurityUtils.getUserId();
+        ensureSessionForChat(sessionId, userId);
+        saveUserMessage(sessionId, userMessage);
 
         String reply = aiChatClient.prompt()
                 .user(userMessage)
@@ -150,14 +139,74 @@ public class AiServiceImpl implements AiService {
                 .call()
                 .content();
 
-        saveMessage(sessionId, "assistant", reply);
-        
-        // 如果是首次聊天（标题为空），生成标题
-        if (existSession.getTitle() == null || existSession.getTitle().isEmpty()) {
-            generateTitleFromFirstMessage(sessionId, userMessage, reply);
-        }
-        
+        completeAiReply(sessionId, userMessage, reply);
         return reply;
+    }
+
+    // ===================== 会话与消息 =====================
+    @Override
+    public AiSession ensureSessionForChat(Long sessionId, Long userId) {
+        AiSession existSession = aiSessionMapper.selectById(sessionId);
+        if (existSession == null) {
+            // 会话不存在，自动创建
+            AiSession newSession = new AiSession();
+            newSession.setId(sessionId);
+            newSession.setUserId(userId);
+            newSession.setTitle(""); // 初始标题为空，首次聊天时生成
+            newSession.setPreview("嗨，你好呀！有什么可以帮到你的吗？");
+            newSession.setCreatedAt(LocalDateTime.now());
+            newSession.setUpdatedAt(LocalDateTime.now());
+            aiSessionMapper.insert(newSession);
+            existSession = newSession;
+        } else if (userId != null && userId != 0L && !userId.equals(existSession.getUserId())) {
+            // 会话属于其他用户，拒绝访问
+            throw new RuntimeException("无权访问此会话");
+        }
+        return existSession;
+    }
+
+    @Override
+    public void saveUserMessage(Long sessionId, String content) {
+        saveMessage(sessionId, "user", content);
+    }
+
+    // ===================== 流式回复 =====================
+    @Override
+    public Flux<String> streamAiReply(Long sessionId, String content) {
+        return aiChatClient.prompt()
+                .user(content)
+                .advisors(a -> a.param(
+                        "chat_memory_conversation_id",
+                        sessionId.toString()
+                ))
+                .stream()
+                .content();
+    }
+
+    @Override
+    public void completeAiReply(Long sessionId, String userMessage, String fullReply) {
+        // lambda 中引用的变量必须是事实最终变量，这里用独立变量接收兜底文案
+        final String replyToSave = (fullReply == null || fullReply.isEmpty())
+                ? "抱歉，本次没有生成回复，请重试。"
+                : fullReply;
+        saveMessage(sessionId, "assistant", replyToSave);
+
+        // 更新会话预览与更新时间，让侧边栏展示最新对话内容
+        AiSession session = aiSessionMapper.selectById(sessionId);
+        if (session == null) {
+            return;
+        }
+        String preview = replyToSave.length() > 50 ? replyToSave.substring(0, 50) + "..." : replyToSave;
+        UpdateWrapper<AiSession> wrapper = new UpdateWrapper<>();
+        wrapper.eq("id", sessionId)
+                .set("preview", preview)
+                .set("updated_at", LocalDateTime.now());
+        aiSessionMapper.update(null, wrapper);
+
+        // 首次对话（标题为空）：异步生成标题，不阻塞响应线程
+        if (session.getTitle() == null || session.getTitle().isEmpty()) {
+            CompletableFuture.runAsync(() -> generateTitleFromFirstMessage(sessionId, userMessage, replyToSave));
+        }
     }
 
     @Override
