@@ -16,6 +16,7 @@ import xyz.kuailemao.domain.dto.PhotoAlbumDTO;
 import xyz.kuailemao.domain.response.ResponseResult;
 import xyz.kuailemao.domain.vo.PageVO;
 import xyz.kuailemao.domain.vo.PhotoAndAlbumListVO;
+import xyz.kuailemao.domain.vo.PhotoBatchUploadVO;
 import xyz.kuailemao.service.PhotoService;
 import xyz.kuailemao.utils.ControllerUtils;
 
@@ -82,6 +83,17 @@ public class PhotoController {
             @RequestParam("name") @Length(min = 1, max = 20, message = "照片名称长度为1-20个字符") String name,
             @RequestParam(value = "parentId", required = false) Long parentId) {
         return photoService.uploadPhoto(file, name, parentId);
+    }
+
+    @PreAuthorize("hasAnyAuthority('blog:photo:upload')")
+    @Operation(summary = "后台批量上传照片（照片名自动取文件名）")
+    @AccessLimit(seconds = 60, maxCount = 10)
+    @LogAnnotation(module = "相册管理", operation = LogConst.UPLOAD_IMAGE)
+    @PostMapping("/upload/batch")
+    public ResponseResult<PhotoBatchUploadVO> uploadPhotosBatch(
+            @RequestParam("files") MultipartFile[] files,
+            @RequestParam(value = "parentId", required = false) Long parentId) {
+        return photoService.uploadPhotos(files, parentId);
     }
 
     @PreAuthorize("hasAnyAuthority('blog:album:update')")

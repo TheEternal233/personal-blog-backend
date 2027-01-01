@@ -8,6 +8,7 @@ import xyz.kuailemao.domain.entity.Photo;
 import xyz.kuailemao.domain.response.ResponseResult;
 import xyz.kuailemao.domain.vo.PageVO;
 import xyz.kuailemao.domain.vo.PhotoAndAlbumListVO;
+import xyz.kuailemao.domain.vo.PhotoBatchUploadVO;
 
 import java.util.List;
 
@@ -53,6 +54,14 @@ public interface PhotoService extends IService<Photo> {
      * @return 上传结果
      */
     ResponseResult<Void> uploadPhoto(MultipartFile file, String name, Long parentId);
+
+    /**
+     * 批量上传照片（照片名自动取文件名，同批自动去重，单张失败不影响其他）
+     * @param files 图片文件数组
+     * @param parentId 相册id
+     * @return 批量上传结果（成功/失败数量与失败明细）
+     */
+    ResponseResult<PhotoBatchUploadVO> uploadPhotos(MultipartFile[] files, Long parentId);
 
     /**
      * 修改相册

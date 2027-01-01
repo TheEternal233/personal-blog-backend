@@ -14,6 +14,7 @@ import xyz.kuailemao.domain.entity.Photo;
 import xyz.kuailemao.domain.response.ResponseResult;
 import xyz.kuailemao.domain.vo.PageVO;
 import xyz.kuailemao.domain.vo.PhotoAndAlbumListVO;
+import xyz.kuailemao.domain.vo.PhotoBatchUploadVO;
 import xyz.kuailemao.enums.AlbumOrPhotoEnum;
 import xyz.kuailemao.enums.RespEnum;
 import xyz.kuailemao.enums.UploadEnum;
@@ -156,49 +157,7 @@ public class PhotoServiceImpl extends ServiceImpl<PhotoMapper, Photo> implements
             return ResponseResult.failure(RespEnum.NOT_LOGIN.getCode(), RespEnum.NOT_LOGIN.getMsg());
         }
         try {
-            if (file.isEmpty()) {
-                return ResponseResult.failure("上传文件不能为空");
-            }
-
-            // ====================== 修复重名：按当前用户作用域校验 ======================
-            LambdaQueryWrapper<Photo> queryWrapper = new LambdaQueryWrapper<>();
-            queryWrapper.eq(Photo::getName, name);
-            queryWrapper.eq(Photo::getUserId, currentUserId);
-            if (parentId == null) {
-                queryWrapper.isNull(Photo::getParentId);
-            } else {
-                queryWrapper.eq(Photo::getParentId, parentId);
-            }
-            if (photoMapper.selectCount(queryWrapper) > 0) {
-                return ResponseResult.failure("该名称已存在，请修改名称");
-            }
-
-            // 存储文件名使用随机 UUID，避免用户自定义名称覆盖其他用户的同名图片或污染对象路径
-            String storageName = UUID.randomUUID().toString();
-            String bannerUrl;
-            if (StringUtils.isNotNull(parentId)) {
-                // 校验父相册属于当前用户
-                Photo parentAlbum = photoMapper.selectOne(new LambdaQueryWrapper<Photo>()
-                        .eq(Photo::getId, parentId)
-                        .eq(Photo::getUserId, currentUserId));
-                if (parentAlbum == null) {
-                    return ResponseResult.failure("父相册不存在或无权限");
-                }
-                String parentDir = parentAlbum.getUrl().replaceFirst("^/", "");
-                bannerUrl = fileUploadUtils.upload(UploadEnum.PHOTO_ALBUM, file, storageName, parentDir);
-            } else {
-                bannerUrl = fileUploadUtils.upload(UploadEnum.PHOTO_ALBUM, file, storageName);
-            }
-
-            photoMapper.insert(Photo.builder()
-                    .userId(currentUserId)
-                    .parentId(parentId)
-                    .name(name)
-                    .url(bannerUrl)
-                    .type(AlbumOrPhotoEnum.PHOTO.getCode())
-                    .size(fileUploadUtils.convertFileSizeToMB(file.getSize()))
-                    .build());
-
+            uploadOnePhoto(file, name, currentUserId, parentId);
             return ResponseResult.success();
         } catch (FileUploadException e) {
             log.error("{}上传失败", UploadEnum.PHOTO_ALBUM.getDescription(), e);
@@ -206,6 +165,145 @@ public class PhotoServiceImpl extends ServiceImpl<PhotoMapper, Photo> implements
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
+    }
+
+    /**
+     * 单张照片上传核心逻辑：重名校验、MinIO 上传、入库
+     * 业务性错误（重名、父相册不存在等）抛 FileUploadException
+     */
+    private void uploadOnePhoto(MultipartFile file, String name, Long currentUserId, Long parentId) throws Exception {
+        if (file.isEmpty()) {
+            throw new FileUploadException("上传文件不能为空");
+        }
+
+        // 重名校验：按当前用户作用域
+        LambdaQueryWrapper<Photo> queryWrapper = new LambdaQueryWrapper<>();
+        queryWrapper.eq(Photo::getName, name);
+        queryWrapper.eq(Photo::getUserId, currentUserId);
+        if (parentId == null) {
+            queryWrapper.isNull(Photo::getParentId);
+        } else {
+            queryWrapper.eq(Photo::getParentId, parentId);
+        }
+        if (photoMapper.selectCount(queryWrapper) > 0) {
+            throw new FileUploadException("该名称已存在，请修改名称");
+        }
+
+        // 存储文件名使用随机 UUID，避免用户自定义名称覆盖其他用户的同名图片或污染对象路径
+        String storageName = UUID.randomUUID().toString();
+        String bannerUrl;
+        if (StringUtils.isNotNull(parentId)) {
+            // 校验父相册属于当前用户
+            Photo parentAlbum = photoMapper.selectOne(new LambdaQueryWrapper<Photo>()
+                    .eq(Photo::getId, parentId)
+                    .eq(Photo::getUserId, currentUserId));
+            if (parentAlbum == null) {
+                throw new FileUploadException("父相册不存在或无权限");
+            }
+            String parentDir = parentAlbum.getUrl().replaceFirst("^/", "");
+            bannerUrl = fileUploadUtils.upload(UploadEnum.PHOTO_ALBUM, file, storageName, parentDir);
+        } else {
+            bannerUrl = fileUploadUtils.upload(UploadEnum.PHOTO_ALBUM, file, storageName);
+        }
+
+        photoMapper.insert(Photo.builder()
+                .userId(currentUserId)
+                .parentId(parentId)
+                .name(name)
+                .url(bannerUrl)
+                .type(AlbumOrPhotoEnum.PHOTO.getCode())
+                .size(fileUploadUtils.convertFileSizeToMB(file.getSize()))
+                .build());
+    }
+
+    @Override
+    public ResponseResult<PhotoBatchUploadVO> uploadPhotos(MultipartFile[] files, Long parentId) {
+        Long currentUserId = SecurityUtils.getUserId();
+        if (!SecurityUtils.isLogin() || currentUserId == null || currentUserId == 0L) {
+            return ResponseResult.failure(RespEnum.NOT_LOGIN.getCode(), RespEnum.NOT_LOGIN.getMsg());
+        }
+        if (files == null || files.length == 0) {
+            return ResponseResult.failure("请选择要上传的图片");
+        }
+        if (files.length > 20) {
+            return ResponseResult.failure("单次最多上传 20 张图片");
+        }
+
+        List<PhotoBatchUploadVO.FailItem> failures = new ArrayList<>();
+        int successCount = 0;
+        // 同批次内的名字去重记录
+        Set<String> usedNames = new HashSet<>();
+
+        for (MultipartFile file : files) {
+            String originalName = file.getOriginalFilename() == null ? "" : file.getOriginalFilename();
+            String baseName = derivePhotoName(originalName);
+            try {
+                // 重名自动改用 xxx(1)、xxx(2)…（最多尝试 10 次）
+                String candidate = baseName;
+                for (int attempt = 0; attempt < 10; attempt++) {
+                    if (!usedNames.contains(candidate) && !isDuplicateName(candidate, currentUserId, parentId)) {
+                        break;
+                    }
+                    candidate = baseName + "(" + (attempt + 1) + ")";
+                }
+                if (usedNames.contains(candidate) || isDuplicateName(candidate, currentUserId, parentId)) {
+                    failures.add(PhotoBatchUploadVO.FailItem.builder()
+                            .name(originalName).reason("重名次数过多，请手动重命名后重试").build());
+                    continue;
+                }
+
+                uploadOnePhoto(file, candidate, currentUserId, parentId);
+                usedNames.add(candidate);
+                successCount++;
+            } catch (FileUploadException e) {
+                failures.add(PhotoBatchUploadVO.FailItem.builder()
+                        .name(originalName).reason(e.getMessage()).build());
+            } catch (Exception e) {
+                log.error("批量上传单张失败: {}", originalName, e);
+                failures.add(PhotoBatchUploadVO.FailItem.builder()
+                        .name(originalName).reason("上传异常，请重试").build());
+            }
+        }
+
+        PhotoBatchUploadVO vo = PhotoBatchUploadVO.builder()
+                .successCount(successCount)
+                .failCount(failures.size())
+                .failures(failures)
+                .build();
+        if (successCount == 0 && !failures.isEmpty()) {
+            // 一张都没成功时把第一条原因带到提示里
+            ResponseResult<PhotoBatchUploadVO> result = ResponseResult.failure(failures.get(0).getReason());
+            result.setData(vo);
+            return result;
+        }
+        return ResponseResult.success(vo);
+    }
+
+    // 照片名自动取文件名（去扩展名、截断到 20 字符）
+    private String derivePhotoName(String filename) {
+        String base = filename == null ? "" : filename;
+        int dot = base.lastIndexOf('.');
+        if (dot > 0) {
+            base = base.substring(0, dot);
+        }
+        base = base.trim();
+        if (base.isEmpty()) {
+            base = "未命名图片";
+        }
+        return base.length() > 20 ? base.substring(0, 20) : base;
+    }
+
+    // 判断同一用户同一父相册下是否已存在同名记录
+    private boolean isDuplicateName(String name, Long userId, Long parentId) {
+        LambdaQueryWrapper<Photo> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(Photo::getName, name);
+        wrapper.eq(Photo::getUserId, userId);
+        if (parentId == null) {
+            wrapper.isNull(Photo::getParentId);
+        } else {
+            wrapper.eq(Photo::getParentId, parentId);
+        }
+        return photoMapper.selectCount(wrapper) > 0;
     }
 
     @Override

@@ -90,13 +90,6 @@ public class LogAspect {
             User user = userMapper.selectById(SecurityUtils.getUserId());
 
             Object[] args = joinPoint.getArgs();
-            List<Object> multipartFile = new ArrayList<>();
-            for (Object arg : args) {
-                if (arg instanceof MultipartFile) {
-                    // 这个arg是MultipartFile类型
-                    multipartFile.add(arg);
-                }
-            }
             Log logEntity = Log.builder()
                     .module(logAnnotation.module())
                     .operation(logAnnotation.operation())
@@ -107,7 +100,7 @@ public class LogAspect {
                     .state(2)
                     .exception(e.getMessage())
                     .method(className + "." + methodName + "()")
-                    .reqParameter(!multipartFile.isEmpty() ? multipartFile.toString() : JSON.toJSONString(joinPoint.getArgs()))
+                    .reqParameter(buildReqParameter(args))
                     .reqAddress(request.getRequestURI())
                     .time(time)
                     .build();
@@ -136,13 +129,6 @@ public class LogAspect {
         User user = userMapper.selectById(SecurityUtils.getUserId());
 
         Object[] args = joinPoint.getArgs();
-        List<Object> multipartFile = new ArrayList<>();
-        for (Object arg : args) {
-            if (arg instanceof MultipartFile) {
-                // 这个arg是MultipartFile类型
-                multipartFile.add(arg);
-            }
-        }
 
         Log log = Log.builder()
                 .module(logAnnotation.module())
@@ -152,7 +138,7 @@ public class LogAspect {
                 .reqMapping(request.getMethod())
                 .userName(StringUtils.isNull(user) ? FunctionConst.UNKNOWN_USER : user.getUsername())
                 .method(className + "." + methodName + "()")
-                .reqParameter(!multipartFile.isEmpty() ? multipartFile.toString() : JSON.toJSONString(joinPoint.getArgs()))
+                .reqParameter(buildReqParameter(args))
                 .returnParameter(JSON.toJSONString(result))
                 .reqAddress(request.getRequestURI())
                 .time(time)
@@ -170,6 +156,42 @@ public class LogAspect {
         LogAspect.log.info("操作时间：{}", new Date());
         LogAspect.log.info("================日志结束=========================");
 
+    }
+
+    /**
+     * 安全地构建请求参数日志：
+     * 文件类型（单个 MultipartFile 或数组）只记录文件名与大小，避免解析真实路径抛 FileNotFoundException；
+     * 其余参数 JSON 序列化，失败时降级为简单描述
+     */
+    private String buildReqParameter(Object[] args) {
+        if (args == null || args.length == 0) {
+            return "[]";
+        }
+        List<Object> safeArgs = new ArrayList<>();
+        boolean hasFile = false;
+        for (Object arg : args) {
+            if (arg instanceof MultipartFile) {
+                hasFile = true;
+                MultipartFile f = (MultipartFile) arg;
+                safeArgs.add("[文件] " + f.getOriginalFilename() + " (" + f.getSize() + " bytes)");
+            } else if (arg instanceof MultipartFile[]) {
+                hasFile = true;
+                MultipartFile[] fs = (MultipartFile[]) arg;
+                List<String> desc = new ArrayList<>();
+                for (MultipartFile f : fs) {
+                    desc.add(f.getOriginalFilename() + " (" + f.getSize() + " bytes)");
+                }
+                safeArgs.add("[文件x" + fs.length + "] " + desc);
+            } else {
+                safeArgs.add(arg);
+            }
+        }
+        try {
+            return JSON.toJSONString(safeArgs);
+        } catch (Exception e) {
+            log.warn("请求参数序列化失败，降级为简单描述", e);
+            return hasFile ? "[含文件参数]" : String.valueOf(args.length) + " 个参数";
+        }
     }
 
 }
