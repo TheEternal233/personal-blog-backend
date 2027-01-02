@@ -44,6 +44,11 @@ public class SecurityConst {
     public static final String CHAT_GPT_CHECK = "/chatGpt/auth/**";
 
     /**
+     * 需要校验的 AI 助手接口
+     */
+    public static final String AI_CHECK = "/api/ai/**";
+
+    /**
      * 需要校验的友链接口
      */
     public static final String LINK_CHECK = "/link/auth/**";
@@ -79,6 +84,7 @@ public class SecurityConst {
             LIKE_CHECK,
             LEAVE_WORD_CHECK,
             CHAT_GPT_CHECK,
+            AI_CHECK,
             LINK_CHECK,
             MENU_CHECK,
             ROLE_CHECK,
